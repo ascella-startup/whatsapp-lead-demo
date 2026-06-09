@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Aurora — Painel do Corretor</title>
+<style>
+  :root{
+    --bg:#0f1115; --panel:#171a21; --panel2:#1e2330; --line:#2a2f3a;
+    --txt:#e7eaf0; --muted:#8b93a7; --accent:#3b82f6; --accent2:#22c55e;
+    --danger:#ef4444; --warn:#f59e0b;
+    --cliente:#2a3344; --agente:#1f3a2c; --chatbg:#0b0d12;
+  }
+  *{box-sizing:border-box}
+  /* barra de rolagem fina e escura (em vez da cinza padrao do sistema) */
+  *::-webkit-scrollbar{width:9px;height:9px}
+  *::-webkit-scrollbar-track{background:transparent}
+  *::-webkit-scrollbar-thumb{background:#2a2f3a;border-radius:6px}
+  *::-webkit-scrollbar-thumb:hover{background:#3a4150}
+  *{scrollbar-width:thin;scrollbar-color:#2a2f3a transparent}
+  body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;
+       background:var(--bg);color:var(--txt);height:100vh;overflow:hidden}
+  header{height:56px;display:flex;align-items:center;gap:10px;padding:0 18px;
+         border-bottom:1px solid var(--line);background:var(--panel)}
+  header h1{font-size:16px;margin:0;font-weight:600}
+  header .badge{font-size:12px;color:var(--muted)}
+  .dot{width:8px;height:8px;border-radius:50%;background:var(--accent2);display:inline-block}
+  .grid{display:grid;grid-template-columns:260px 1fr 340px;height:calc(100vh - 56px)}
+  .col{overflow-y:auto;border-right:1px solid var(--line)}
+  .col:last-child{border-right:none}
+  .col h2{font-size:12px;text-transform:uppercase;letter-spacing:.5px;color:var(--muted);
+          padding:14px 16px 8px;margin:0;position:sticky;top:0;background:var(--bg);z-index:2}
+  /* conversas */
+  .conv{padding:11px 16px;border-bottom:1px solid var(--line);cursor:pointer}
+  .conv:hover{background:var(--panel)}
+  .conv.sel{background:var(--panel2);border-left:3px solid var(--accent)}
+  .conv .nome{font-weight:600;font-size:14px}
+  .conv .tel{font-size:12px;color:var(--muted)}
+  /* coluna do chat — ocupa toda a largura, sem barra de cima */
+  .chatcol{background:var(--chatbg);overflow:hidden}
+  #conversa{height:100%;overflow-y:auto;padding:22px 26px;
+            display:flex;flex-direction:column;gap:9px}
+  .msg{max-width:70%;padding:9px 13px;border-radius:16px;font-size:14px;line-height:1.45;
+       white-space:pre-wrap;word-wrap:break-word;box-shadow:0 1px 1px rgba(0,0,0,.25)}
+  .msg.cliente{background:var(--cliente);align-self:flex-start;border-bottom-left-radius:5px}
+  .msg.agente{background:var(--agente);align-self:flex-end;border-bottom-right-radius:5px}
+  .msg.sistema{align-self:center;background:rgba(245,158,11,.10);color:var(--warn);
+               font-size:12px;font-style:italic;border-radius:8px;padding:5px 12px;box-shadow:none}
+  .msg strong{font-weight:700}
+  .msg .hora{display:block;font-size:10px;color:var(--muted);margin-top:4px;text-align:right}
+  .msg.cliente .hora{text-align:left}
+  .vazio{color:var(--muted);margin:auto;text-align:center;font-size:14px}
+  /* leads */
+  .lead{background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:13px;margin:0 12px 12px}
+  .lead .nome{font-weight:600}
+  .lead .det{font-size:13px;color:var(--muted);margin:4px 0 10px;line-height:1.5}
+  .lead .acoes{display:flex;gap:8px}
+  button{border:none;border-radius:8px;padding:8px 12px;font-size:13px;font-weight:600;cursor:pointer;color:#fff}
+  .ok{background:var(--accent2)} .no{background:var(--danger)}
+  .ok:hover,.no:hover{filter:brightness(1.1)}
+  .pill{font-size:11px;padding:2px 8px;border-radius:999px;font-weight:600}
+  .pill.aprovado{background:#14331f;color:#4ade80}
+  .pill.recusado{background:#3a1b1b;color:#f87171}
+  /* simulador */
+  .sim{margin:0 12px 16px;background:var(--panel);border:1px dashed var(--line);border-radius:12px;padding:13px}
+  .sim h3{margin:0 0 4px;font-size:13px}
+  .sim p{margin:0 0 10px;font-size:11px;color:var(--muted)}
+  .sim input,.sim textarea{width:100%;background:var(--bg);border:1px solid var(--line);
+        color:var(--txt);border-radius:8px;padding:8px;font-size:13px;margin-bottom:7px;font-family:inherit}
+  .sim textarea{resize:vertical;min-height:46px}
+  .sim button{width:100%;background:var(--accent)}
+</style>
+</head>
+<body>
+  <header>
+    <span class="dot"></span>
+    <h1>🏠 Imobiliária Aurora</h1>
+    <span class="badge">Painel do corretor · atualiza sozinho</span>
+  </header>
+
+  <div class="grid">
+    <!-- COLUNA 1: conversas -->
+    <div class="col">
+      <h2>Conversas</h2>
+      <div id="conversas"></div>
+    </div>
+
+    <!-- COLUNA 2: chat (largura cheia, sem cabecalho) -->
+    <div class="chatcol">
+      <div id="conversa"><div class="vazio">Selecione uma conversa à esquerda.</div></div>
+    </div>
+
+    <!-- COLUNA 3: leads + simulador -->
+    <div class="col">
+      <h2>⏳ Leads aguardando aprovação</h2>
+      <div id="leads"></div>
+      <h2>Histórico de leads</h2>
+      <div id="historico"></div>
+
+      <h2>🧪 Simulador de cliente</h2>
+      <div class="sim">
+        <h3>Testar sem WhatsApp</h3>
+        <p>Manda uma mensagem como se fosse um cliente no WhatsApp.</p>
+        <input id="simTel" placeholder="Telefone" value="5591988887777">
+        <input id="simNome" placeholder="Nome" value="João Teste">
+        <textarea id="simTexto" placeholder="Ex.: Quero um apê de 2 quartos até 450 mil"></textarea>
+        <button onclick="simular()">Enviar como cliente</button>
+      </div>
+    </div>
+  </div>
+
+<script>
+let selecionada = null;
+
+async function api(url, opts){ const r = await fetch(url, opts); return r.json(); }
+function escapeHtml(s){ return (s||'').replace(/[&<>]/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c])); }
+function fmt(s){
+  let h = escapeHtml(s);
+  h = h.replace(/\*\*([^*]+?)\*\*/g, '<strong>$1</strong>');
+  h = h.replace(/(^|[^*])\*([^*\n]+?)\*/g, '$1<em>$2</em>');
+  return h;
+}
+
+async function carregarConversas(){
+  const convs = await api('/api/conversas');
+  const el = document.getElementById('conversas');
+  el.innerHTML = convs.map(c => `
+    <div class="conv ${c.telefone===selecionada?'sel':''}" onclick="abrir('${c.telefone}')">
+      <div class="nome">${escapeHtml(c.nome) || 'Sem nome'}</div>
+      <div class="tel">${c.telefone}</div>
+    </div>`).join('') || '<div class="vazio">Nenhuma conversa ainda.</div>';
+}
+
+async function abrir(telefone){ selecionada = telefone; await carregarConversas(); await carregarConversa(); }
+
+async function carregarConversa(){
+  const el = document.getElementById('conversa');
+  if(!selecionada){ return; }
+  const d = await api('/api/conversa/'+selecionada);
+  if(!d.mensagens.length){ el.innerHTML = '<div class="vazio">Sem mensagens.</div>'; return; }
+  const visiveis = d.mensagens.filter(m => m.papel !== 'sistema');
+  if(!visiveis.length){ el.innerHTML = '<div class="vazio">Sem mensagens.</div>'; return; }
+  const noFundo = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+  el.innerHTML = visiveis.map(m =>
+    `<div class="msg ${m.papel}">${fmt(m.texto)}<span class="hora">${m.criado_em.slice(11,16)}</span></div>`
+  ).join('');
+  if(noFundo) el.scrollTop = el.scrollHeight;
+}
+
+async function carregarLeads(){
+  const pend = await api('/api/leads?status=pendente');
+  document.getElementById('leads').innerHTML = pend.map(l => `
+    <div class="lead">
+      <div class="nome">${escapeHtml(l.nome) || 'Lead'}</div>
+      <div class="det">📞 ${escapeHtml(l.contato) || '—'}<br>💬 ${escapeHtml(l.interesse||'')}<br>
+        <span style="font-size:11px">conversa: ${l.telefone}</span></div>
+      <div class="acoes">
+        <button class="ok" onclick="decidir(${l.id},true)">✓ Aprovar</button>
+        <button class="no" onclick="decidir(${l.id},false)">✕ Recusar</button>
+      </div>
+    </div>`).join('') || '<div class="vazio">Nenhum lead pendente.</div>';
+
+  const todos = await api('/api/leads');
+  const hist = todos.filter(l => l.status!=='pendente').slice(0,8);
+  document.getElementById('historico').innerHTML = hist.map(l => `
+    <div class="lead">
+      <div class="nome">${escapeHtml(l.nome)||'Lead'} <span class="pill ${l.status}">${l.status}</span></div>
+      <div class="det">📞 ${escapeHtml(l.contato)||'—'} · ${escapeHtml(l.interesse||'')}</div>
+    </div>`).join('') || '<div class="vazio">Sem histórico.</div>';
+}
+
+async function decidir(id, aprovado){
+  await api('/api/leads/'+id+'/decidir', {
+    method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({aprovado})
+  });
+  await tudo();
+}
+
+async function simular(){
+  const telefone = document.getElementById('simTel').value.trim();
+  const nome = document.getElementById('simNome').value.trim();
+  const texto = document.getElementById('simTexto').value.trim();
+  if(!texto) return;
+  document.getElementById('simTexto').value='';
+  await api('/api/simular', {
+    method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({telefone, nome, texto})
+  });
+  selecionada = telefone;
+  await tudo();
+}
+
+async function tudo(){ await carregarConversas(); await carregarConversa(); await carregarLeads(); }
+tudo();
+setInterval(tudo, 3000);
+</script>
+</body>
+</html>

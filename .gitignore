@@ -1,0 +1,18 @@
+# segredos e ambiente
+.env
+.venv/
+
+# cache do python
+__pycache__/
+*.pyc
+
+# dados gerados em runtime (NAO versionar - contem dados de cliente)
+dados/app.db
+dados/memoria.db
+dados/leads.csv
+# arquivos temporarios do SQLite
+dados/*.db-journal
+dados/*.db-wal
+dados/*.db-shm
+
+# OBS: imoveis.db e faq_imobiliaria.txt FICAM no Git (sao a semente do projeto)

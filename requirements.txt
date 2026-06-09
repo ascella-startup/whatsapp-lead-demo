@@ -1,0 +1,11 @@
+# Núcleo do agente (já vinha da trilha técnica)
+anthropic
+langchain
+langchain-anthropic
+langgraph
+langgraph-checkpoint-sqlite
+python-dotenv
+
+# Servidor web / webhook
+fastapi
+uvicorn[standard]
