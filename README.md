@@ -159,3 +159,40 @@ o agente responde, e os leads aparecem no painel pra aprovação. ✅
 
 *Feito como evolução natural da Semana 1. O demo virou produto: mesma cabeça do agente,
 agora com corpo (WhatsApp), casa (banco) e vitrine (painel).*
+
+---
+
+## 🚀 Deploy + Supabase (produção, quando tiver cliente)
+
+> Só vale a pena quando alguém vai usar 24/7. Pra demonstrar/vender, local + simulador basta.
+
+### Por que precisa de banco externo
+No servidor de deploy o disco é **efêmero**: a cada atualização o SQLite é recriado do zero e os dados somem. Por isso a produção usa Postgres (Supabase) — um banco que vive fora do servidor.
+
+### O código já está pronto pros dois
+A escolha é automática pela variável `DATABASE_URL`:
+
+- **vazia** → SQLite local (`dados/app.db` + `dados/memoria.db`) — seu PC.
+- **preenchida** → Postgres/Supabase — produção.
+
+Nada no resto do código muda; `db.py` e `agente.py` se viram sozinhos com a string certa. (O catálogo `imoveis.db` continua em SQLite read-only, embarcado no projeto — dado de leitura não precisa de banco externo.)
+
+### Passo 1 — Supabase
+1. Crie um projeto em **supabase.com** (free).
+2. Vá em **Project Settings → Database → Connection string → URI**.
+3. Copie a string `postgresql://postgres:SENHA@db.xxxx.supabase.co:5432/postgres`.
+4. Teste **local** primeiro: cole essa string no `DATABASE_URL` do seu `.env` e rode o app. As tabelas são criadas sozinhas (`db.init()` + `setup()` do checkpointer). Mande algumas mensagens no simulador e veja as linhas aparecerem no **Table Editor** do Supabase.
+
+### Passo 2 — Deploy (Railway ou Render)
+1. Suba o projeto no **GitHub** (o `.gitignore` já protege `.env` e os bancos locais).
+2. No **Railway** (ou Render): *New Project → Deploy from GitHub repo*.
+3. O `Procfile` já diz como iniciar: `uvicorn app.main:app --host 0.0.0.0 --port $PORT`.
+4. Em **Variables/Environment**, cadastre as mesmas chaves do `.env`:
+   `ANTHROPIC_API_KEY`, `DATABASE_URL` (a da Supabase), `WHATSAPP_TOKEN`, `WHATSAPP_PHONE_ID`, `VERIFY_TOKEN`.
+5. Deploy. O host te dá uma **URL pública fixa** (ex.: `https://aurora.up.railway.app`) — é ela que substitui o ngrok.
+
+### Passo 3 — Meta aponta pro servidor
+No webhook do Meta, troque a URL do ngrok pela do servidor: `https://seu-app.up.railway.app/webhook` (mesmo `VERIFY_TOKEN`). Pronto: rodando 24/7, dados no Postgres, atendendo no WhatsApp.
+
+### Ordem recomendada
+Supabase (migra o banco, testa local) → Deploy (sobe com tudo funcionando) → Meta (troca a URL). Um passo de cada vez.

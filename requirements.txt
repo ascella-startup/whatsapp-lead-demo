@@ -1,4 +1,4 @@
-# Núcleo do agente (já vinha da trilha técnica)
+# Nucleo do agente
 anthropic
 langchain
 langchain-anthropic
@@ -9,3 +9,8 @@ python-dotenv
 # Servidor web / webhook
 fastapi
 uvicorn[standard]
+
+# Banco Postgres/Supabase (so usado quando DATABASE_URL estiver setado;
+# inofensivo manter instalado mesmo rodando em SQLite local)
+psycopg[binary]
+langgraph-checkpoint-postgres

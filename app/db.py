@@ -1,147 +1,167 @@
 """
-db.py — banco da APLICAÇÃO (separado da memória do agente).
+db.py - banco da APLICACAO (conversas, mensagens, leads).
 
-Guarda o que o PAINEL DO CORRETOR precisa mostrar:
-  • conversas   -> uma por cliente (telefone)
-  • mensagens   -> histórico de quem falou o quê
-  • leads       -> contatos capturados, com status pendente/aprovado/recusado
+Funciona com DOIS bancos, escolhido pelo config.DATABASE_URL:
+  - vazio   -> SQLite local (arquivo dados/app.db)  [seu PC]
+  - setado  -> Postgres/Supabase                    [producao/deploy]
 
-A memória do AGENTE (o estado da conversa pro LLM) fica em memoria.db,
-gerenciada pelo LangGraph. Aqui é só o "espelho" legível pra humano.
+O codigo de cima (rotas, etc.) NAO muda: as mesmas funcoes valem pros dois.
+A unica diferenca tecnica e o "dialeto" do SQL (placeholder e auto-incremento),
+resolvido aqui embaixo com PH e SERIAL.
 """
-import sqlite3
 from datetime import datetime
 from . import config
 
+if config.USANDO_POSTGRES:
+    import psycopg
+    from psycopg.rows import dict_row
+    PH = "%s"                          # placeholder do Postgres
+    SERIAL = "SERIAL PRIMARY KEY"      # auto-incremento do Postgres
+else:
+    import sqlite3
+    PH = "?"                           # placeholder do SQLite
+    SERIAL = "INTEGER PRIMARY KEY AUTOINCREMENT"
+
 
 def _con():
-    con = sqlite3.connect(config.DB_APP, check_same_thread=False)
+    """Abre uma conexao no banco certo, sempre devolvendo linhas como dict."""
+    if config.USANDO_POSTGRES:
+        return psycopg.connect(config.DATABASE_URL, row_factory=dict_row)
+    con = sqlite3.connect(config.DB_APP)
     con.row_factory = sqlite3.Row
     return con
-
-
-def init():
-    """Cria as tabelas se ainda não existirem. Idempotente."""
-    config.DADOS.mkdir(exist_ok=True)
-    con = _con()
-    con.executescript(
-        """
-        CREATE TABLE IF NOT EXISTS conversas (
-            telefone     TEXT PRIMARY KEY,
-            nome         TEXT,
-            canal        TEXT,        -- 'whatsapp' | 'simulador'
-            criado_em    TEXT,
-            ultima_em    TEXT
-        );
-        CREATE TABLE IF NOT EXISTS mensagens (
-            id        INTEGER PRIMARY KEY AUTOINCREMENT,
-            telefone  TEXT,
-            papel     TEXT,          -- 'cliente' | 'agente' | 'sistema'
-            texto     TEXT,
-            criado_em TEXT
-        );
-        CREATE TABLE IF NOT EXISTS leads (
-            id          INTEGER PRIMARY KEY AUTOINCREMENT,
-            telefone    TEXT,        -- telefone da CONVERSA (thread)
-            nome        TEXT,
-            contato     TEXT,        -- telefone informado pelo cliente
-            interesse   TEXT,
-            status      TEXT,        -- 'pendente' | 'aprovado' | 'recusado'
-            criado_em   TEXT,
-            decidido_em TEXT
-        );
-        """
-    )
-    con.commit()
-    con.close()
 
 
 def _agora():
     return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
 
-# ---------------------------------------------------------------- conversas
-def garantir_conversa(telefone: str, nome: str = "", canal: str = "whatsapp"):
+def _q(sql: str) -> str:
+    """Troca o placeholder '?' do texto pelo do banco atual (%s no Postgres)."""
+    return sql.replace("?", PH)
+
+
+def init():
+    """Cria as tabelas se nao existirem. Idempotente, roda nos dois bancos."""
+    if not config.USANDO_POSTGRES:
+        config.DADOS.mkdir(exist_ok=True)
+    ddl = [
+        """CREATE TABLE IF NOT EXISTS conversas (
+            telefone   TEXT PRIMARY KEY,
+            nome       TEXT,
+            canal      TEXT,
+            criado_em  TEXT,
+            ultima_em  TEXT
+        )""",
+        """CREATE TABLE IF NOT EXISTS mensagens (
+            id        %SERIAL%,
+            telefone  TEXT,
+            papel     TEXT,
+            texto     TEXT,
+            criado_em TEXT
+        )""",
+        """CREATE TABLE IF NOT EXISTS leads (
+            id          %SERIAL%,
+            telefone    TEXT,
+            nome        TEXT,
+            contato     TEXT,
+            interesse   TEXT,
+            status      TEXT,
+            criado_em   TEXT,
+            decidido_em TEXT
+        )""",
+    ]
     con = _con()
-    existe = con.execute("SELECT 1 FROM conversas WHERE telefone=?", (telefone,)).fetchone()
-    if existe:
-        con.execute("UPDATE conversas SET ultima_em=?, nome=COALESCE(NULLIF(?,''), nome) WHERE telefone=?",
-                    (_agora(), nome, telefone))
-    else:
-        con.execute("INSERT INTO conversas (telefone, nome, canal, criado_em, ultima_em) VALUES (?,?,?,?,?)",
-                    (telefone, nome, canal, _agora(), _agora()))
+    cur = con.cursor()
+    for stmt in ddl:
+        cur.execute(stmt.replace("%SERIAL%", SERIAL))
     con.commit()
     con.close()
 
 
+def _inserir_retornando_id(con, cur, sql: str, params) -> int:
+    """INSERT que devolve o id novo (RETURNING no Postgres, lastrowid no SQLite)."""
+    if config.USANDO_POSTGRES:
+        cur.execute(_q(sql) + " RETURNING id", params)
+        return cur.fetchone()["id"]
+    cur.execute(_q(sql), params)
+    return cur.lastrowid
+
+
+# ---------------------------------------------------------------- conversas
+def garantir_conversa(telefone: str, nome: str = "", canal: str = "whatsapp"):
+    con = _con(); cur = con.cursor()
+    cur.execute(_q("SELECT 1 FROM conversas WHERE telefone=?"), (telefone,))
+    if cur.fetchone():
+        cur.execute(_q("UPDATE conversas SET ultima_em=?, nome=COALESCE(NULLIF(?,''), nome) WHERE telefone=?"),
+                    (_agora(), nome, telefone))
+    else:
+        cur.execute(_q("INSERT INTO conversas (telefone, nome, canal, criado_em, ultima_em) VALUES (?,?,?,?,?)"),
+                    (telefone, nome, canal, _agora(), _agora()))
+    con.commit(); con.close()
+
+
 def conversa(telefone: str):
-    con = _con()
-    linha = con.execute("SELECT * FROM conversas WHERE telefone=?", (telefone,)).fetchone()
-    con.close()
+    con = _con(); cur = con.cursor()
+    cur.execute(_q("SELECT * FROM conversas WHERE telefone=?"), (telefone,))
+    linha = cur.fetchone(); con.close()
     return dict(linha) if linha else None
 
 
 def listar_conversas():
-    con = _con()
-    linhas = con.execute(
-        "SELECT telefone, nome, ultima_em FROM conversas ORDER BY ultima_em DESC"
-    ).fetchall()
-    con.close()
+    con = _con(); cur = con.cursor()
+    cur.execute("SELECT telefone, nome, ultima_em FROM conversas ORDER BY ultima_em DESC")
+    linhas = cur.fetchall(); con.close()
     return [dict(l) for l in linhas]
 
 
 # ---------------------------------------------------------------- mensagens
 def add_mensagem(telefone: str, papel: str, texto: str):
-    con = _con()
-    con.execute("INSERT INTO mensagens (telefone, papel, texto, criado_em) VALUES (?,?,?,?)",
+    con = _con(); cur = con.cursor()
+    cur.execute(_q("INSERT INTO mensagens (telefone, papel, texto, criado_em) VALUES (?,?,?,?)"),
                 (telefone, papel, texto, _agora()))
-    con.commit()
-    con.close()
+    con.commit(); con.close()
 
 
 def mensagens(telefone: str):
-    con = _con()
-    linhas = con.execute(
-        "SELECT papel, texto, criado_em FROM mensagens WHERE telefone=? ORDER BY id", (telefone,)
-    ).fetchall()
-    con.close()
+    con = _con(); cur = con.cursor()
+    cur.execute(_q("SELECT papel, texto, criado_em FROM mensagens WHERE telefone=? ORDER BY id"), (telefone,))
+    linhas = cur.fetchall(); con.close()
     return [dict(l) for l in linhas]
 
 
 # ---------------------------------------------------------------- leads
 def criar_lead_pendente(telefone: str, nome: str, contato: str, interesse: str) -> int:
-    con = _con()
-    cur = con.execute(
+    con = _con(); cur = con.cursor()
+    lead_id = _inserir_retornando_id(
+        con, cur,
         "INSERT INTO leads (telefone, nome, contato, interesse, status, criado_em) "
         "VALUES (?,?,?,?, 'pendente', ?)",
         (telefone, nome, contato, interesse, _agora()),
     )
-    con.commit()
-    lead_id = cur.lastrowid
-    con.close()
+    con.commit(); con.close()
     return lead_id
 
 
 def decidir_lead(lead_id: int, aprovado: bool):
-    con = _con()
-    con.execute("UPDATE leads SET status=?, decidido_em=? WHERE id=?",
+    con = _con(); cur = con.cursor()
+    cur.execute(_q("UPDATE leads SET status=?, decidido_em=? WHERE id=?"),
                 ("aprovado" if aprovado else "recusado", _agora(), lead_id))
-    con.commit()
-    con.close()
+    con.commit(); con.close()
 
 
 def lead(lead_id: int):
-    con = _con()
-    linha = con.execute("SELECT * FROM leads WHERE id=?", (lead_id,)).fetchone()
-    con.close()
+    con = _con(); cur = con.cursor()
+    cur.execute(_q("SELECT * FROM leads WHERE id=?"), (lead_id,))
+    linha = cur.fetchone(); con.close()
     return dict(linha) if linha else None
 
 
 def listar_leads(status: str = None):
-    con = _con()
+    con = _con(); cur = con.cursor()
     if status:
-        linhas = con.execute("SELECT * FROM leads WHERE status=? ORDER BY id DESC", (status,)).fetchall()
+        cur.execute(_q("SELECT * FROM leads WHERE status=? ORDER BY id DESC"), (status,))
     else:
-        linhas = con.execute("SELECT * FROM leads ORDER BY id DESC").fetchall()
-    con.close()
+        cur.execute("SELECT * FROM leads ORDER BY id DESC")
+    linhas = cur.fetchall(); con.close()
     return [dict(l) for l in linhas]
